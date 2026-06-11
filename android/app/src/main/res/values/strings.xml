@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PerHead</string>
+    <string name="title_activity_main">PerHead</string>
+    <string name="package_name">com.perhead.app</string>
+    <string name="custom_url_scheme">com.perhead.app</string>
+    <string name="server_client_id">276660724881-8h4fjrcc2h2mjpmdu30l072fr5igb8au.apps.googleusercontent.com</string>
+</resources>
