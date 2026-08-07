@@ -450,7 +450,7 @@ h1, h2, h3, h4, h5, h6 {
     opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: none;
     opacity: 1;
   }
 }
@@ -492,7 +492,7 @@ h1, h2, h3, h4, h5, h6 {
 
 /* Modals & Bottom Sheets */
 .bottom-sheet-overlay {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
   width: 100%;

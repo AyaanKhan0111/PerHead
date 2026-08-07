@@ -155,6 +155,7 @@ export interface TripSummary {
   perHeadTotal: number;       // totalExpense / active participants count
   categoryBreakdown: { [category: string]: number };
   participantSummaries: ParticipantSummary[];
+  hasNonEqualSplits: boolean;
 }
 
 /**
@@ -165,6 +166,7 @@ export const calculateTripSummary = (
   expenses: Expense[]
 ): TripSummary => {
   const tripExpenses = expenses.filter(e => e.tripId === trip.id);
+  const hasNonEqualSplits = tripExpenses.some(e => e.splitType !== 'equal');
   
   // Calculate total expense in trip's default currency
   let totalExpense = 0;
@@ -246,6 +248,7 @@ export const calculateTripSummary = (
     perHeadTotal,
     categoryBreakdown,
     participantSummaries,
+    hasNonEqualSplits,
   };
 };
 

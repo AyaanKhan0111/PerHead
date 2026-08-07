@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Trip, Participant } from '../types';
-import { Plus, Trash2, Calendar, Users, Sparkles, AlertCircle, X } from 'lucide-react';
+import { Plus, Trash2, Calendar, Users, Sparkles, AlertCircle, X, ChevronDown } from 'lucide-react';
 
 interface TripListProps {
   trips: Trip[];
@@ -50,6 +50,8 @@ export const TripList: React.FC<TripListProps> = ({
   const [participants, setParticipants] = React.useState<Participant[]>([]);
   
   const [error, setError] = React.useState('');
+  const [tripType, setTripType] = React.useState<'multi' | 'single'>('multi');
+  const [showAdvancedTrip, setShowAdvancedTrip] = React.useState(false);
 
   const handleAddParticipant = () => {
     if (!participantName.trim()) return;
@@ -97,7 +99,8 @@ export const TripList: React.FC<TripListProps> = ({
       participants,
       customCategories: [],
       startDate: startDate || undefined,
-      endDate: endDate || undefined,
+      endDate: tripType === 'multi' ? (endDate || undefined) : undefined,
+      tripType,
     });
 
     // Reset Form
@@ -110,6 +113,7 @@ export const TripList: React.FC<TripListProps> = ({
     setEndDate('');
     setParticipants([]);
     setError('');
+    setTripType('multi');
     setShowModal(false);
   };
 
@@ -118,9 +122,10 @@ export const TripList: React.FC<TripListProps> = ({
   const canCreateTrip = userProStatus || activeTrips.length < 2;
 
   return (
-    <div className="scroll-content animated-fade-in">
-      
-      {/* Title Bar */}
+    <>
+      <div className="scroll-content animated-fade-in">
+        
+        {/* Title Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', marginTop: '1rem' }}>
         <div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>My Trips</h1>
@@ -251,9 +256,16 @@ export const TripList: React.FC<TripListProps> = ({
               {/* Card top */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-heading)' }}>
-                    {trip.name}
-                  </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-heading)' }}>
+                      {trip.name}
+                    </h3>
+                    {trip.tripType === 'single' && (
+                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--color-accent)', background: 'rgba(245,158,11,0.1)', padding: '2px 8px', borderRadius: '10px', border: '1px solid rgba(245,158,11,0.2)' }}>
+                        Single Visit
+                      </span>
+                    )}
+                  </div>
                   {trip.note && (
                     <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px', fontStyle: 'italic' }}>
                       "{trip.note}"
@@ -294,8 +306,8 @@ export const TripList: React.FC<TripListProps> = ({
                         return new Date(trip.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' });
                       }
                       const start = new Date(trip.startDate + 'T00:00:00');
-                      const startStr = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-                      if (!trip.endDate) return startStr;
+                      const startStr = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: trip.tripType === 'single' ? 'numeric' : undefined });
+                      if (trip.tripType === 'single' || !trip.endDate) return `Visit: ${startStr}`;
                       const end = new Date(trip.endDate + 'T00:00:00');
                       const endStr = end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
                       return `${startStr} - ${endStr}`;
@@ -386,6 +398,8 @@ export const TripList: React.FC<TripListProps> = ({
         </div>
       )}
 
+      </div>
+
       {/* CREATE TRIP BOTTOM SHEET */}
       {showModal && (
         <div className="bottom-sheet-overlay" onClick={() => setShowModal(false)}>
@@ -407,13 +421,34 @@ export const TripList: React.FC<TripListProps> = ({
                 </div>
               )}
 
+              {/* Trip Type Segmented Control */}
+              <div className="input-group">
+                <label className="input-label">Trip Type</label>
+                <div className="segmented-control">
+                  <button
+                    type="button"
+                    className={`segmented-control-item ${tripType === 'multi' ? 'active' : ''}`}
+                    onClick={() => setTripType('multi')}
+                  >
+                    Multi-Day Trip
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-control-item ${tripType === 'single' ? 'active' : ''}`}
+                    onClick={() => setTripType('single')}
+                  >
+                    Single Visit
+                  </button>
+                </div>
+              </div>
+
               {/* Trip Name */}
               <div className="input-group">
                 <label className="input-label">Trip Name *</label>
                 <input 
                   type="text" 
                   className="input-field" 
-                  placeholder="e.g. Kalam Road Trip, Kolachi Dinner" 
+                  placeholder={tripType === 'single' ? "e.g. Kolachi Dinner, Movie Night" : "e.g. Kalam Road Trip, Hunza Tour"} 
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   maxLength={40}
@@ -421,44 +456,72 @@ export const TripList: React.FC<TripListProps> = ({
                 />
               </div>
 
-              {/* Currency & Details */}
-              <div style={{ display: 'flex', gap: '12px', marginBottom: '1.25rem' }}>
-                <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="input-label">Currency</label>
-                  <input 
-                    type="text" 
-                    className="input-field" 
-                    placeholder="PKR, USD, EUR..." 
-                    value={currency}
-                    onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                    maxLength={5}
-                    required
-                  />
-                </div>
-                <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="input-label">Tax Rate (%)</label>
-                  <input 
-                    type="number" 
-                    className="input-field" 
-                    placeholder="16%" 
-                    value={taxRate}
-                    onChange={(e) => setTaxRate(Number(e.target.value))}
-                    min={0}
-                    max={100}
-                  />
-                </div>
-                <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="input-label">Card Fee (%)</label>
-                  <input 
-                    type="number" 
-                    className="input-field" 
-                    placeholder="5%" 
-                    value={cardFeeRate}
-                    onChange={(e) => setCardFeeRate(Number(e.target.value))}
-                    min={0}
-                    max={100}
-                  />
-                </div>
+              {/* Currency */}
+              <div className="input-group">
+                <label className="input-label">Currency</label>
+                <input 
+                  type="text" 
+                  className="input-field" 
+                  placeholder="PKR, USD, EUR..." 
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                  maxLength={5}
+                  required
+                />
+              </div>
+
+              {/* Advanced Collapsible Options (Tax & Card Fee) */}
+              <div style={{ marginBottom: '1.25rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedTrip(!showAdvancedTrip)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    padding: '4px 0',
+                    width: '100%',
+                    justifyContent: 'flex-start'
+                  }}
+                >
+                  <ChevronDown size={14} style={{ transform: showAdvancedTrip ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s ease' }} />
+                  Advanced Options (Default Tax & Card Fee)
+                </button>
+                
+                {showAdvancedTrip && (
+                  <div className="card" style={{ padding: '0.75rem 1rem', marginTop: '6px', display: 'flex', gap: '12px' }}>
+                    <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
+                      <label className="input-label">Tax Rate (%)</label>
+                      <input 
+                        type="number" 
+                        className="input-field" 
+                        placeholder="16%" 
+                        value={taxRate}
+                        onChange={(e) => setTaxRate(Number(e.target.value))}
+                        min={0}
+                        max={100}
+                      />
+                    </div>
+                    <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
+                      <label className="input-label">Card Fee (%)</label>
+                      <input 
+                        type="number" 
+                        className="input-field" 
+                        placeholder="5%" 
+                        value={cardFeeRate}
+                        onChange={(e) => setCardFeeRate(Number(e.target.value))}
+                        min={0}
+                        max={100}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Trip Note */}
@@ -475,9 +538,31 @@ export const TripList: React.FC<TripListProps> = ({
               </div>
 
               {/* Trip Dates */}
-              <div style={{ display: 'flex', gap: '12px', marginBottom: '1.25rem' }}>
-                <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="input-label">Start Date</label>
+              {tripType === 'multi' ? (
+                <div style={{ display: 'flex', gap: '12px', marginBottom: '1.25rem' }}>
+                  <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
+                    <label className="input-label">Start Date</label>
+                    <input 
+                      type="date" 
+                      className="input-field" 
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
+                    <label className="input-label">End Date</label>
+                    <input 
+                      type="date" 
+                      className="input-field" 
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      min={startDate}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="input-group">
+                  <label className="input-label">Visit Date</label>
                   <input 
                     type="date" 
                     className="input-field" 
@@ -485,17 +570,7 @@ export const TripList: React.FC<TripListProps> = ({
                     onChange={(e) => setStartDate(e.target.value)}
                   />
                 </div>
-                <div className="input-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="input-label">End Date</label>
-                  <input 
-                    type="date" 
-                    className="input-field" 
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    min={startDate}
-                  />
-                </div>
-              </div>
+              )}
 
               {/* Participants */}
               <div className="input-group">
@@ -576,7 +651,7 @@ export const TripList: React.FC<TripListProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
 

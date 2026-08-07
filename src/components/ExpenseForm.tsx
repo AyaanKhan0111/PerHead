@@ -1,7 +1,7 @@
 import React from 'react';
-import type { Trip, Expense, SplitType, ExpenseSplit } from '../types';
+import type { Trip, Expense, SplitType, ExpenseSplit, ShareItem } from '../types';
 import { calculateExpenseTotal, distributeSplits, round } from '../utils/calculations';
-import { ArrowLeft, Save, AlertCircle, Plus, Utensils, Fuel, Landmark, Milestone, ShoppingBag, Tag, Camera } from 'lucide-react';
+import { ArrowLeft, Save, AlertCircle, Plus, Utensils, Fuel, Landmark, Milestone, ShoppingBag, Tag, Camera, Trash2, ChevronDown } from 'lucide-react';
 
 interface ExpenseFormProps {
   trip: Trip;
@@ -39,9 +39,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   // Receipt image attachment
   const [receiptImage, setReceiptImage] = React.useState<string | null>(null);
 
+  // Menu image attachment (optional)
+  const [menuImage, setMenuImage] = React.useState<string | null>(null);
+
   // Tax and card fees
   const [taxEnabled, setTaxEnabled] = React.useState(false);
   const [cardFeeEnabled, setCardFeeEnabled] = React.useState(false);
+  const [showAdvanced, setShowAdvanced] = React.useState(false);
 
   // Split details
   const [splitType, setSplitType] = React.useState<SplitType>('equal');
@@ -57,14 +61,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   // Split configurations
   // Excluded list
   const [excludedIds, setExcludedIds] = React.useState<string[]>([]);
-  // Custom shares list: participantId -> shares (default 1)
-  const [shares, setShares] = React.useState<{ [id: string]: number }>(
-    Object.fromEntries(trip.participants.map(p => [p.id, 1]))
-  );
+  // Custom shares - now item-based
+  const [shareItems, setShareItems] = React.useState<ShareItem[]>([]);
   // Custom amounts list: participantId -> amount
   const [amounts, setAmounts] = React.useState<{ [id: string]: number }>(
     Object.fromEntries(trip.participants.map(p => [p.id, 0]))
   );
+  const [sharedAmountStr, setSharedAmountStr] = React.useState('');
 
   const [error, setError] = React.useState('');
 
@@ -170,18 +173,47 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     } 
     
     else if (splitType === 'custom_share') {
-      const customSplitsArray = Object.entries(shares).map(([id, val]) => ({
-        participantId: id,
-        value: val,
-      }));
-      const totalShares = customSplitsArray.reduce((sum, item) => sum + item.value, 0);
-      if (totalShares <= 0) {
-        setError('Sum of shares must be greater than 0.');
+      // Item-based pricing: compute per-person amounts from share items
+      if (shareItems.length === 0) {
+        setError('Please add at least one item to split by items.');
         return;
       }
+      const perPersonAmounts: { [id: string]: number } = {};
+      trip.participants.forEach(p => { perPersonAmounts[p.id] = 0; });
+      
+      shareItems.forEach(item => {
+        if (item.participantIds.length > 0 && item.price > 0) {
+          if (item.splitMode === 'shared') {
+            const perPerson = item.price / item.participantIds.length;
+            item.participantIds.forEach(pid => {
+              perPersonAmounts[pid] = round((perPersonAmounts[pid] || 0) + perPerson);
+            });
+          } else {
+            item.participantIds.forEach(pid => {
+              const qty = item.quantities?.[pid] || 1;
+              const perPerson = item.price * qty;
+              perPersonAmounts[pid] = round((perPersonAmounts[pid] || 0) + perPerson);
+            });
+          }
+        }
+      });
+      
+      const totalItemsAmount = Object.values(perPersonAmounts).reduce((s, v) => s + v, 0);
+      if (totalItemsAmount <= 0) {
+        setError('Items total must be greater than 0. Add prices to your items.');
+        return;
+      }
+      
+      // Scale to match the actual expense total if items don't sum to bill
+      const scaleFactor = finalDefaultAmount / totalItemsAmount;
+      const customSplitsArray = Object.entries(perPersonAmounts).map(([id, val]) => ({
+        participantId: id,
+        value: round(val * scaleFactor),
+      }));
+      
       finalSplits = distributeSplits({
         amount: finalDefaultAmount,
-        splitType: 'custom_share',
+        splitType: 'custom_amount',
         participants: trip.participants,
         payerId,
         customSplits: customSplitsArray,
@@ -189,9 +221,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     } 
     
     else if (splitType === 'custom_amount') {
+      const sharedAmt = Number(sharedAmountStr) || 0;
+      const splitSharedAmt = sharedAmt / trip.participants.length;
+
       const customSplitsArray = Object.entries(amounts).map(([id, val]) => ({
         participantId: id,
-        value: val,
+        value: round(val + splitSharedAmt),
       }));
       const sumAmounts = customSplitsArray.reduce((sum, item) => sum + item.value, 0);
       
@@ -233,6 +268,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       splitType,
       splits: finalSplits,
       receiptImage: receiptImage || undefined,
+      menuImage: menuImage || undefined,
+      shareItems: splitType === 'custom_share' && shareItems.length > 0 ? shareItems : undefined,
     });
   };
 
@@ -279,11 +316,55 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const handleMenuFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setError('');
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 800;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+          setMenuImage(dataUrl);
+        } else {
+          setError('Failed to process menu image.');
+        }
+      };
+      img.onerror = () => {
+        setError('Failed to load menu image file.');
+      };
+      img.src = event.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+
   // Render variables
   const isMultiCurrency = currency !== trip.defaultCurrency;
 
   // Custom Amount tracking helper
-  const currentSplitSum = Object.values(amounts).reduce((s, v) => s + v, 0);
+  const sharedAmount = Number(sharedAmountStr) || 0;
+  const currentSplitSum = Object.values(amounts).reduce((s, v) => s + v, 0) + sharedAmount;
   const splitDiff = round(finalDefaultAmount - currentSplitSum);
 
   return (
@@ -400,60 +481,86 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
           )}
         </div>
 
-        {/* Tax and Fee Modifiers */}
-        <div className="card" style={{ padding: '0.5rem 1rem', marginBottom: '1.25rem' }}>
-          {/* Tax row */}
-          <div className="toggle-row">
-            <div className="toggle-info">
-              <span className="toggle-title">Add Tax (+{trip.taxRate}%)</span>
-              <span className="toggle-subtitle">Apply Pakistani GST to this expense</span>
-            </div>
-            <label className="switch">
-              <input 
-                type="checkbox" 
-                checked={taxEnabled} 
-                onChange={(e) => setTaxEnabled(e.target.checked)} 
-              />
-              <span className="slider"></span>
-            </label>
-          </div>
+        {/* Advanced: Tax and Fee Modifiers (Collapsible) */}
+        <div style={{ marginBottom: '1.25rem' }}>
+          <button
+            type="button"
+            onClick={() => setShowAdvanced(!showAdvanced)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-muted)',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              padding: '4px 0',
+              width: '100%',
+              justifyContent: 'flex-start'
+            }}
+          >
+            <ChevronDown size={14} style={{ transform: showAdvanced ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s ease' }} />
+            Advanced Options (Tax & Card Fee)
+          </button>
+          
+          {showAdvanced && (
+            <div className="card" style={{ padding: '0.5rem 1rem', marginTop: '6px' }}>
+              {/* Tax row */}
+              <div className="toggle-row">
+                <div className="toggle-info">
+                  <span className="toggle-title">Add Tax (+{trip.taxRate}%)</span>
+                  <span className="toggle-subtitle">Apply tax/GST to this expense</span>
+                </div>
+                <label className="switch">
+                  <input 
+                    type="checkbox" 
+                    checked={taxEnabled} 
+                    onChange={(e) => setTaxEnabled(e.target.checked)} 
+                  />
+                  <span className="slider"></span>
+                </label>
+              </div>
 
-          {/* Card Fee row */}
-          <div className="toggle-row" style={{ borderBottom: 'none' }}>
-            <div className="toggle-info">
-              <span className="toggle-title">Add Card Fee (+{trip.cardFeeRate}%)</span>
-              <span className="toggle-subtitle">Bank processing charge for card payers</span>
-            </div>
-            <label className="switch">
-              <input 
-                type="checkbox" 
-                checked={cardFeeEnabled} 
-                onChange={(e) => setCardFeeEnabled(e.target.checked)} 
-              />
-              <span className="slider"></span>
-            </label>
-          </div>
+              {/* Card Fee row */}
+              <div className="toggle-row" style={{ borderBottom: 'none' }}>
+                <div className="toggle-info">
+                  <span className="toggle-title">Add Card Fee (+{trip.cardFeeRate}%)</span>
+                  <span className="toggle-subtitle">Bank processing charge for card payers</span>
+                </div>
+                <label className="switch">
+                  <input 
+                    type="checkbox" 
+                    checked={cardFeeEnabled} 
+                    onChange={(e) => setCardFeeEnabled(e.target.checked)} 
+                  />
+                  <span className="slider"></span>
+                </label>
+              </div>
 
-          {/* Computed final total banner */}
-          {(taxEnabled || cardFeeEnabled) && (
-            <div 
-              style={{ 
-                margin: '10px -1rem -0.5rem', 
-                backgroundColor: 'var(--bg-tertiary)', 
-                padding: '10px 1rem', 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                fontSize: '0.8rem',
-                borderBottomLeftRadius: 'var(--radius-md)',
-                borderBottomRightRadius: 'var(--radius-md)',
-                borderTop: '1px solid var(--border-color)'
-              }}
-            >
-              <span style={{ color: 'var(--text-secondary)' }}>Final Payable Total:</span>
-              <strong style={{ color: 'var(--color-primary)' }}>
-                {finalLocalAmount.toFixed(2)} {currency}{' '}
-                {isMultiCurrency && `(~${finalDefaultAmount.toFixed(2)} ${trip.defaultCurrency})`}
-              </strong>
+              {/* Computed final total banner */}
+              {(taxEnabled || cardFeeEnabled) && (
+                <div 
+                  style={{ 
+                    margin: '10px -1rem -0.5rem', 
+                    backgroundColor: 'var(--bg-tertiary)', 
+                    padding: '10px 1rem', 
+                    display: 'flex', 
+                    justifyContent: 'space-between',
+                    fontSize: '0.8rem',
+                    borderBottomLeftRadius: 'var(--radius-md)',
+                    borderBottomRightRadius: 'var(--radius-md)',
+                    borderTop: '1px solid var(--border-color)'
+                  }}
+                >
+                  <span style={{ color: 'var(--text-secondary)' }}>Final Payable Total:</span>
+                  <strong style={{ color: 'var(--color-primary)' }}>
+                    {finalLocalAmount.toFixed(2)} {currency}{' '}
+                    {isMultiCurrency && `(~${finalDefaultAmount.toFixed(2)} ${trip.defaultCurrency})`}
+                  </strong>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -690,7 +797,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               className={`segmented-control-item ${splitType === 'custom_share' ? 'active' : ''}`}
               onClick={() => handleSplitTypeChange('custom_share')}
             >
-              Shares
+              Items
             </button>
             <button
               type="button"
@@ -740,47 +847,327 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             </div>
           )}
 
-          {/* CUSTOM SHARES PANEL */}
+          {/* CUSTOM SHARES PANEL - Item-Based */}
           {splitType === 'custom_share' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--bg-secondary)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Enter shares for each person (e.g. 2 for couples, 1 for single):</span>
-              {trip.participants.map(p => {
-                const val = shares[p.id] || 0;
-                return (
-                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <div className="avatar avatar-sm" style={{ backgroundColor: p.avatarColor }}>{p.avatarInitials}</div>
-                      <span style={{ fontSize: '0.85rem' }}>{p.name}</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg-secondary)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Add items each person ordered. Each selected person pays the full price of the item.</span>
+              
+              {/* Existing Items List */}
+              {shareItems.map((item, idx) => (
+                <div 
+                  key={item.id} 
+                  style={{ 
+                    background: 'var(--bg-tertiary)', 
+                    borderRadius: '10px', 
+                    padding: '10px 12px', 
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', flexShrink: 0 }}>#{idx + 1}</span>
+                      <input
+                        type="text"
+                        value={item.description}
+                        onChange={(e) => {
+                          const updated = [...shareItems];
+                          updated[idx] = { ...updated[idx], description: e.target.value };
+                          setShareItems(updated);
+                        }}
+                        placeholder="Item name (e.g. Burger)"
+                        style={{
+                          flex: 1,
+                          background: 'transparent',
+                          border: 'none',
+                          borderBottom: '1px solid var(--border-color)',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                          padding: '2px 4px',
+                          outline: 'none',
+                          minWidth: 0
+                        }}
+                        maxLength={30}
+                      />
                     </div>
-                    {/* Share Counter */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      <input
+                        type="number"
+                        value={item.price || ''}
+                        onChange={(e) => {
+                          const updated = [...shareItems];
+                          updated[idx] = { ...updated[idx], price: Number(e.target.value) || 0 };
+                          setShareItems(updated);
+                        }}
+                        placeholder="0"
+                        style={{
+                          width: '75px',
+                          background: 'transparent',
+                          border: 'none',
+                          borderBottom: '1px solid var(--border-color)',
+                          color: 'var(--color-primary)',
+                          fontSize: '0.85rem',
+                          fontWeight: 700,
+                          textAlign: 'right',
+                          padding: '2px 4px',
+                          outline: 'none'
+                        }}
+                        min={0}
+                      />
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{trip.defaultCurrency}</span>
                       <button
                         type="button"
-                        onClick={() => setShares({ ...shares, [p.id]: Math.max(0, val - 1) })}
-                        style={{ width: '28px', height: '28px', borderRadius: '50%', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-tertiary)', color: 'white', cursor: 'pointer' }}
+                        onClick={() => setShareItems(shareItems.filter((_, i) => i !== idx))}
+                        style={{ background: 'none', border: 'none', color: 'var(--color-danger)', cursor: 'pointer', padding: '2px', display: 'flex' }}
                       >
-                        -
-                      </button>
-                      <span style={{ width: '20px', textAlign: 'center', fontSize: '0.88rem', fontWeight: 700 }}>{val}</span>
-                      <button
-                        type="button"
-                        onClick={() => setShares({ ...shares, [p.id]: val + 1 })}
-                        style={{ width: '28px', height: '28px', borderRadius: '50%', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-tertiary)', color: 'white', cursor: 'pointer' }}
-                      >
-                        +
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
+                  
+                  {/* Split Mode Toggle */}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-4px', marginBottom: '4px' }}>
+                    <div style={{ display: 'flex', background: 'var(--bg-secondary)', borderRadius: '6px', padding: '2px', border: '1px solid var(--border-color)' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = [...shareItems];
+                          updated[idx] = { ...updated[idx], splitMode: 'each' };
+                          setShareItems(updated);
+                        }}
+                        style={{
+                          background: item.splitMode !== 'shared' ? 'var(--bg-tertiary)' : 'transparent',
+                          color: item.splitMode !== 'shared' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          border: 'none',
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          borderRadius: '4px',
+                          cursor: 'pointer',
+                          fontWeight: 600
+                        }}
+                      >
+                        Each Pays
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = [...shareItems];
+                          updated[idx] = { ...updated[idx], splitMode: 'shared' };
+                          setShareItems(updated);
+                        }}
+                        style={{
+                          background: item.splitMode === 'shared' ? 'var(--bg-tertiary)' : 'transparent',
+                          color: item.splitMode === 'shared' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          border: 'none',
+                          padding: '2px 8px',
+                          fontSize: '0.7rem',
+                          borderRadius: '4px',
+                          cursor: 'pointer',
+                          fontWeight: 600
+                        }}
+                      >
+                        Split Total
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Participant Checkboxes */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {trip.participants.map(p => {
+                      const isSelected = item.participantIds.includes(p.id);
+                      const qty = item.quantities?.[p.id] || 1;
+                      return (
+                        <div
+                          key={p.id}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '3px 8px',
+                            borderRadius: '14px',
+                            border: `1px solid ${isSelected ? p.avatarColor : 'var(--border-color)'}`,
+                            background: isSelected ? `${p.avatarColor}20` : 'transparent',
+                            transition: 'all 0.15s ease'
+                          }}
+                        >
+                          <div
+                            style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}
+                            onClick={() => {
+                              const updated = [...shareItems];
+                              if (isSelected) {
+                                updated[idx] = { ...updated[idx], participantIds: updated[idx].participantIds.filter(id => id !== p.id) };
+                              } else {
+                                updated[idx] = { ...updated[idx], participantIds: [...updated[idx].participantIds, p.id] };
+                              }
+                              setShareItems(updated);
+                            }}
+                          >
+                            <div className="avatar" style={{ 
+                              width: '14px', height: '14px', fontSize: '0.45rem', 
+                              backgroundColor: isSelected ? p.avatarColor : 'var(--bg-tertiary)',
+                              color: isSelected ? '#0b0f19' : 'var(--text-muted)'
+                            }}>
+                              {p.avatarInitials}
+                            </div>
+                            <span style={{ color: isSelected ? 'var(--text-primary)' : 'var(--text-muted)', fontSize: '0.72rem', fontWeight: isSelected ? 600 : 400 }}>
+                              {p.name}
+                            </span>
+                          </div>
+                          
+                          {isSelected && item.splitMode !== 'shared' && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '4px', borderLeft: `1px solid ${p.avatarColor}50`, paddingLeft: '6px' }}>
+                              <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>Qty:</span>
+                              <input
+                                type="number"
+                                min="1"
+                                value={qty}
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value, 10) || 1;
+                                  const updated = [...shareItems];
+                                  if (!updated[idx].quantities) updated[idx].quantities = {};
+                                  updated[idx].quantities[p.id] = val;
+                                  setShareItems(updated);
+                                }}
+                                style={{
+                                  width: '30px',
+                                  background: 'transparent',
+                                  border: 'none',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  outline: 'none',
+                                  padding: 0,
+                                  textAlign: 'center'
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              
+              {/* Add Item Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  const newItem: ShareItem = {
+                    id: Math.random().toString(36).substring(2, 9),
+                    description: '',
+                    price: 0,
+                    participantIds: trip.participants.map(p => p.id), // Default: all selected
+                  };
+                  setShareItems([...shareItems, newItem]);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  padding: '8px',
+                  borderRadius: '10px',
+                  border: '1px dashed var(--border-color)',
+                  background: 'transparent',
+                  color: 'var(--color-primary)',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                <Plus size={14} /> Add Item
+              </button>
+              
+              {/* Running Total & Per-Person Summary */}
+              {shareItems.length > 0 && (() => {
+                const itemsTotal = shareItems.reduce((sum, item) => {
+                  let itemSum = 0;
+                  if (item.splitMode === 'shared') {
+                    itemSum = item.price;
+                  } else {
+                    item.participantIds.forEach(pid => {
+                      itemSum += item.price * (item.quantities?.[pid] || 1);
+                    });
+                  }
+                  return sum + itemSum;
+                }, 0);
+                
+                const perPerson: { [id: string]: number } = {};
+                trip.participants.forEach(p => { perPerson[p.id] = 0; });
+                
+                shareItems.forEach(item => {
+                  if (item.participantIds.length > 0 && item.price > 0) {
+                    if (item.splitMode === 'shared') {
+                      const share = item.price / item.participantIds.length;
+                      item.participantIds.forEach(pid => {
+                        perPerson[pid] = round((perPerson[pid] || 0) + share);
+                      });
+                    } else {
+                      item.participantIds.forEach(pid => {
+                        const qty = item.quantities?.[pid] || 1;
+                        perPerson[pid] = round((perPerson[pid] || 0) + (item.price * qty));
+                      });
+                    }
+                  }
+                });
+                
+                return (
+                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Items Total:</span>
+                      <span style={{ fontWeight: 700, color: Math.abs(itemsTotal - baseAmount) < 0.01 ? 'var(--color-success)' : 'var(--text-primary)' }}>
+                        {itemsTotal.toLocaleString()} / {baseAmount.toLocaleString()} {trip.defaultCurrency}
+                        {Math.abs(itemsTotal - baseAmount) < 0.01 ? ' ✅' : ''}
+                      </span>
+                    </div>
+                    {trip.participants.map(p => (
+                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <div className="avatar" style={{ width: '16px', height: '16px', fontSize: '0.5rem', backgroundColor: p.avatarColor }}>{p.avatarInitials}</div>
+                          <span>{p.name}</span>
+                        </div>
+                        <span style={{ fontWeight: 600, color: perPerson[p.id] > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          {perPerson[p.id].toLocaleString()} {trip.defaultCurrency}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 );
-              })}
+              })()}
             </div>
           )}
 
           {/* CUSTOM AMOUNTS PANEL */}
           {splitType === 'custom_amount' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--bg-secondary)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+              
+              {/* Shared Amount input */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', paddingBottom: '10px', borderBottom: '1px dashed var(--border-color)', marginBottom: '4px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>All (Shared Equally)</span>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Divided among everyone</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', maxWidth: '120px' }}>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input-field"
+                    value={sharedAmountStr}
+                    onChange={(e) => setSharedAmountStr(e.target.value)}
+                    placeholder="0"
+                    style={{ padding: '4px 8px', fontSize: '0.85rem', textAlign: 'right' }}
+                  />
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{trip.defaultCurrency}</span>
+                </div>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: '4px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Enter exact amounts:</span>
+                <span style={{ color: 'var(--text-muted)' }}>Enter individual amounts:</span>
                 <span style={{ fontWeight: 700, color: splitDiff === 0 ? 'var(--color-success)' : 'var(--color-danger)' }}>
                   {splitDiff === 0 
                     ? "Fully Allocated!" 
@@ -907,6 +1294,77 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
                   type="button" 
                   className="btn btn-secondary" 
                   onClick={() => setReceiptImage(null)}
+                  style={{ width: 'auto', padding: '6px 10px', fontSize: '0.75rem', color: 'var(--color-danger)', border: 'none' }}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Menu / Price List Image Upload (Optional) */}
+        <div className="input-group" style={{ marginTop: '0.5rem' }}>
+          <label className="input-label">Menu / Price List (Optional)</label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {!menuImage ? (
+              <div 
+                style={{
+                  border: '2px dashed var(--border-color)',
+                  borderRadius: '12px',
+                  padding: '14px',
+                  textAlign: 'center',
+                  cursor: 'pointer',
+                  position: 'relative',
+                  backgroundColor: 'rgba(255,255,255,0.01)',
+                  transition: 'border-color 0.2s'
+                }}
+              >
+                <input 
+                  type="file" 
+                  accept="image/*" 
+                  capture="environment"
+                  onChange={handleMenuFileChange}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: '100%',
+                    opacity: 0,
+                    cursor: 'pointer'
+                  }}
+                />
+                <Camera size={20} color="var(--text-muted)" style={{ margin: '0 auto 4px', display: 'block' }} />
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                  Upload Menu Photo (for price reference)
+                </span>
+              </div>
+            ) : (
+              <div 
+                style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  gap: '12px', 
+                  padding: '10px 12px', 
+                  background: 'var(--bg-secondary)', 
+                  border: '1px solid var(--border-color)', 
+                  borderRadius: '12px' 
+                }}
+              >
+                <img 
+                  src={menuImage} 
+                  alt="Menu Preview" 
+                  style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border-color)' }}
+                />
+                <div style={{ flex: 1 }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>Menu Photo Attached</span>
+                  <p style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>For price reference</p>
+                </div>
+                <button 
+                  type="button" 
+                  className="btn btn-secondary" 
+                  onClick={() => setMenuImage(null)}
                   style={{ width: 'auto', padding: '6px 10px', fontSize: '0.75rem', color: 'var(--color-danger)', border: 'none' }}
                 >
                   Remove

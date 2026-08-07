@@ -14,6 +14,15 @@ export interface ExpenseSplit {
   excluded?: boolean;  // Used for 'exclude' splits
 }
 
+export interface ShareItem {
+  id: string;
+  description: string;        // e.g. "Chicken Burger", "Pasta"
+  price: number;               // price of the item
+  participantIds: string[];    // who ordered this item
+  quantities?: Record<string, number>; // individual quantities for each participant
+  splitMode?: 'each' | 'shared'; // how the price is applied
+}
+
 export interface Expense {
   id: string;
   tripId: string;
@@ -31,7 +40,9 @@ export interface Expense {
   splits: ExpenseSplit[];     // List of splits per participant
   isFuelExpense?: boolean;    // True if added via the quick fuel split feature
   receiptImage?: string;      // Base64 data URL for uploaded receipt
+  menuImage?: string;         // Base64 data URL for optional menu photo
   payers?: { participantId: string; amount: number }[]; // Multi-payer contributions
+  shareItems?: ShareItem[];   // Item-level breakdown for custom_share splits
 }
 
 export interface Trip {
@@ -46,6 +57,7 @@ export interface Trip {
   createdAt: number;
   startDate?: string;         // YYYY-MM-DD
   endDate?: string;           // YYYY-MM-DD
+  tripType?: 'multi' | 'single'; // multi-day trip or single visit
   invitePending?: boolean;    // If true, this is a pending trip invitation
   ownerEmail?: string;        // Optional email of the trip owner
 }

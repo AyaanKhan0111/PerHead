@@ -1,7 +1,8 @@
 import React from 'react';
 import type { Trip, Expense } from '../types';
 import { calculateTripSummary, generateSettlements } from '../utils/calculations';
-import { ArrowLeft, Send, CheckCircle2, Copy, Printer, CheckSquare, Square } from 'lucide-react';
+import { generateAndShareReceiptPDF } from '../utils/generateReceipt';
+import { ArrowLeft, Send, CheckCircle2, Copy, Printer, CheckSquare, Square, FileText } from 'lucide-react';
 
 interface SettlementViewProps {
   trip: Trip;
@@ -256,13 +257,21 @@ export const SettlementView: React.FC<SettlementViewProps> = ({
 
       {/* Share / Export Buttons */}
       <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <button 
+          className="btn btn-primary" 
+          onClick={() => generateAndShareReceiptPDF(trip, expenses)}
+          style={{ display: 'flex', gap: '8px', justifyContent: 'center', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)' }}
+        >
+          <FileText size={18} /> Generate & Share Receipt PDF
+        </button>
+
         <div style={{ display: 'flex', gap: '10px' }}>
           <button 
-            className="btn btn-primary" 
+            className="btn btn-secondary" 
             onClick={handleWhatsAppShare}
-            style={{ flex: 1, display: 'flex', gap: '8px', background: '#25D366', color: 'white' }}
+            style={{ flex: 1, display: 'flex', gap: '8px', background: '#25D366', color: 'white', borderColor: '#25D366' }}
           >
-            <Send size={18} /> Share to WhatsApp
+            <Send size={18} /> Share WhatsApp
           </button>
           
           <button 
@@ -279,7 +288,7 @@ export const SettlementView: React.FC<SettlementViewProps> = ({
           onClick={handlePrint}
           style={{ display: 'flex', gap: '8px' }}
         >
-          <Printer size={18} /> Export / Save PDF
+          <Printer size={18} /> Print Summary
         </button>
       </div>
 

@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# APKs and Build outputs
+*.apk
+android/app/build/
+android/build/
+
